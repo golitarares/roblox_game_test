@@ -1,7 +1,8 @@
 // Imagine de proba cu utilizatori inventati: npm run preview
-import { createCanvas } from '@napi-rs/canvas';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { writeFile } from 'node:fs/promises';
-import { renderLeaderboard } from './render.js';
+import { fileURLToPath } from 'node:url';
+import { renderCards } from './render.js';
 
 function fakeAvatar(from, to, letter) {
   const c = createCanvas(256, 256);
@@ -24,11 +25,19 @@ const users = [
   { name: 'Luna_Eclipse🌙', points: 335, streak: 19, messages: 3450, voiceHours: 94, liveHours: 22, media: 140, avatar: fakeAvatar('#8fb7e8', '#5a5fb0', 'L') },
   { name: 'Ștefăniță', points: 271, streak: 12, messages: 2120, voiceHours: 76, liveHours: 8, media: 57, avatar: fakeAvatar('#e2586a', '#6a2b63', 'Ș') },
 ];
-const png = await renderLeaderboard({
-  title: 'SERVER ACTIVITY LEADERBOARD',
-  subtitle: 'Top 3 Most Active Members this Month',
-  users: process.argv.includes('--gol') ? [{ ...users[0], name: 'Un nume foarte foarte lung de tot 🏆🏆' }] : users,
-});
+const cards = await loadImage(await renderCards(
+  process.argv.includes('--gol') ? [{ ...users[0], name: 'Un nume foarte foarte lung de tot 🏆🏆' }] : users,
+));
+// In Discord sunt doua poze in acelasi mesaj; aici le lipim ca sa se vada impreuna.
+const banner = await loadImage(fileURLToPath(new URL('./templates/banner.png', import.meta.url)));
+const bannerH = Math.round((cards.width * banner.height) / banner.width);
+const canvas = createCanvas(cards.width, bannerH + 16 + cards.height);
+const ctx = canvas.getContext('2d');
+ctx.fillStyle = '#1f2125';
+ctx.fillRect(0, 0, canvas.width, canvas.height);
+ctx.drawImage(banner, 0, 0, cards.width, bannerH);
+ctx.drawImage(cards, 0, bannerH + 16);
+const png = await canvas.encode('png');
 const out = process.argv.includes('--gol') ? 'preview-gol.png' : 'preview.png';
 await writeFile(new URL(out, import.meta.url), png);
 console.log(out, Math.round(png.length / 1024), 'KB');
