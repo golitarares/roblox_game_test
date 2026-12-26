@@ -178,6 +178,7 @@ export class LeaderboardBot {
           },
           {
             id: this.client.user.id,
+            // Discord refuses an overwrite with a permission the bot does not have itself, so only those it has.
             allow: [
               PermissionFlagsBits.ViewChannel,
               PermissionFlagsBits.SendMessages,
@@ -186,7 +187,7 @@ export class LeaderboardBot {
               PermissionFlagsBits.ReadMessageHistory,
               PermissionFlagsBits.ManageMessages,
               PermissionFlagsBits.PinMessages,
-            ],
+            ].filter((p) => g.members.me?.permissions.has(p) ?? true),
           },
         ],
         reason: 'Leaderboard channel',

@@ -525,3 +525,13 @@ test('long names are cut without breaking the bold text', () => {
   assert.ok(!/\\\*\*/.test(text), text);
   assert.match(text, /\*\* · 5 pts$/);
 });
+
+test('without Pin Messages the channel is still created (and asks only for what the bot has)', async () => {
+  const { PermissionFlagsBits } = await import('discord.js');
+  const ctx = setup();
+  ctx.guild.members.me.permissions.has = (p) => p !== PermissionFlagsBits.PinMessages;
+  const lb = await ready(ctx);
+  const own = lb.options.permissionOverwrites.find((o) => o.id === 'bot');
+  assert.ok(!own.allow.includes(PermissionFlagsBits.PinMessages));
+  assert.equal(lb.sent.length, 1);
+});
