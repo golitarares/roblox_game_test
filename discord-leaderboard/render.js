@@ -1,4 +1,4 @@
-// Deseneaza cardurile primilor 3 si liniile pentru locurile 4 si 5. Bannerul (templates/banner.png) e o poza separata, care nu se schimba.
+// Deseneaza cele doua poze ale mesajului: bannerul serverului si podiumul cu locurile 1-5.
 import { createCanvas, loadImage, GlobalFonts } from '@napi-rs/canvas';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -12,24 +12,32 @@ for (const subset of ['latin', 'latin-ext', 'cyrillic', 'greek']) {
   }
   families.push(subset);
 }
-export const font = (weight, size) =>
+const font = (weight, size) =>
   `${weight} ${size}px ${families.map((s) => `"Inter-${s}-${weight}"`).join(', ')}, "Noto Color Emoji", "Segoe UI Emoji", sans-serif`;
 
 const BG = '#1f2125';
 const CARD_W = 824;
 const CARD_H = 1112;
-const STEP = 784; // cardurile se suprapun putin, doar pe marginea transparenta
-const WIDTH = STEP * 3 + 40;
+const WIDTH = 2392;
+const PODIUM_H = Math.round(CARD_H * 1.06);
+// Podium: argint, aur, bronz. Locul 1 e mai mare, iar cardurile stau pe aceeasi linie jos.
+const PODIUM = [
+  { x: 759, scale: 1.06 },
+  { x: 0, scale: 0.93 },
+  { x: WIDTH - CARD_W * 0.93, scale: 0.93 },
+];
 const ROW_H = 142;
 const ROW_GAP = 20;
 const ROWS = 2;
-const HEIGHT = CARD_H + ROWS * (ROW_H + ROW_GAP) + 16;
+const HEIGHT = PODIUM_H + ROWS * (ROW_H + ROW_GAP) + 16;
+const BANNER_H = 310;
+const TIME_ZONE = 'Europe/Bucharest';
 
 // Pozitii in card (sablonul original de 864x1152, taiat cu 20px pe fiecare parte).
 const LAYOUT = [
-  { accent: '#f5cf6b', avatar: [412, 344, 128], stats: [[184, 729], [509, 729], [184, 836], [509, 836]] },
-  { accent: '#d5dfec', avatar: [412, 349, 131], stats: [[172, 733], [499, 733], [172, 826], [499, 826]] },
-  { accent: '#f0ab7e', avatar: [412, 349, 131], stats: [[172, 733], [499, 733], [172, 826], [499, 826]] },
+  { accent: '#f5cf6b', badge: ['#5a4a22', '#3c3219'], badgeY: 973, avatar: [412, 344, 128], stats: [[184, 729], [509, 729], [184, 836], [509, 836]] },
+  { accent: '#d5dfec', badge: ['#56606d', '#3a424c'], badgeY: 960, avatar: [412, 349, 131], stats: [[172, 733], [499, 733], [172, 826], [499, 826]] },
+  { accent: '#f0ab7e', badge: ['#6b4430', '#472d20'], badgeY: 960, avatar: [412, 349, 131], stats: [[172, 733], [499, 733], [172, 826], [499, 826]] },
 ];
 
 const number = new Intl.NumberFormat('en-US');
@@ -48,11 +56,130 @@ function fitText(ctx, text, x, y, maxWidth, weight, size, minSize) {
   ctx.fillText(shown, x, y);
 }
 
-async function drawCard(ctx, user, index, x, y) {
-  const { accent, avatar: [cx, cy, r], stats } = LAYOUT[index];
-  const template = await loadImage(fileURLToPath(new URL(`./templates/rank${index + 1}.png`, import.meta.url)));
+// Titluri dupa activitate: primul cand conduce la categoria aceea, al doilea cand doar iese in evidenta.
+const TITLES = {
+  messages: ['Top Chatter', 'Chatter'],
+  voiceHours: ['Voice Champion', 'Voice Regular'],
+  liveHours: ['Top Streamer', 'Streamer'],
+  media: ['Media Champion', 'Media Maker'],
+};
+
+/**
+ * Titlul unui om: categoria la care e cel mai mult peste media grupului.
+ * Categoriile la care e primul au prioritate. `everyone` = toti membrii cu puncte.
+ */
+export function activityTitle(user, everyone) {
+  let best = null;
+  for (const [key, names] of Object.entries(TITLES)) {
+    if (!user[key]) continue;
+    const values = everyone.map((u) => u[key]);
+    const leads = user[key] >= Math.max(...values);
+    const ratio = user[key] / (values.reduce((sum, v) => sum + v, 0) / values.length);
+    if (!best || leads > best.leads || (leads === best.leads && ratio > best.ratio)) {
+      best = { leads, ratio, name: names[leads ? 0 : 1] };
+    }
+  }
+  return best?.name ?? 'Newcomer';
+}
+
+/** Luna curenta si cate zile mai sunt pana la resetare, dupa ora Romaniei. */
+export function seasonText(now) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', { timeZone: TIME_ZONE, year: 'numeric', month: 'numeric', day: 'numeric' })
+      .formatToParts(now).map((p) => [p.type, Number(p.value)]),
+  );
+  const days = new Date(Date.UTC(parts.year, parts.month, 0)).getUTCDate() - parts.day + 1;
+  const month = new Intl.DateTimeFormat('en-US', { timeZone: TIME_ZONE, month: 'long', year: 'numeric' }).format(now);
+  return { month, resets: days === 1 ? 'Resets tomorrow' : `Resets in ${days} days` };
+}
+
+const loadTemplate = (name) => loadImage(fileURLToPath(new URL(`./templates/${name}.png`, import.meta.url)));
+
+/** server: { name, icon } (icon: imagine incarcata; optionala) */
+export async function renderBanner(server, now = new Date()) {
+  const canvas = createCanvas(WIDTH, BANNER_H);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = BG;
+  ctx.fillRect(0, 0, WIDTH, BANNER_H);
+  ctx.beginPath();
+  ctx.roundRect(40, 14, WIDTH - 80, BANNER_H - 28, 26);
+  ctx.fillStyle = '#282b31';
+  ctx.fill();
+  ctx.strokeStyle = '#c79a45';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+
+  const trophy = await loadTemplate('trophy');
+  const th = BANNER_H - 48, tw = (trophy.width * th) / trophy.height;
   ctx.save();
-  ctx.translate(x, y);
+  ctx.globalCompositeOperation = 'lighten';
+  ctx.drawImage(trophy, WIDTH - 72 - tw, 24, tw, th);
+  ctx.restore();
+
+  const size = 206, ix = 84, iy = (BANNER_H - size) / 2;
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(ix, iy, size, size, 52);
+  ctx.clip();
+  ctx.fillStyle = '#3b404a';
+  ctx.fillRect(ix, iy, size, size);
+  if (server.icon) {
+    ctx.drawImage(server.icon, ix, iy, size, size);
+  } else {
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    fitText(ctx, server.name.split(/\s+/).map((w) => [...w][0]).join('').slice(0, 3), ix + size / 2, iy + size / 2 + 4, size - 40, 800, 92, 40);
+  }
+  ctx.restore();
+
+  const { month, resets } = seasonText(now);
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'right';
+  const right = WIDTH - 110 - tw;
+  ctx.fillStyle = '#f5cf6b';
+  fitText(ctx, month, right, 150, 560, 800, 66, 40);
+  ctx.fillStyle = '#c4cad6';
+  fitText(ctx, resets, right, 222, 560, 600, 52, 36);
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#ffffff';
+  fitText(ctx, server.name, 336, 158, 1050, 800, 112, 60);
+  ctx.fillStyle = '#c4cad6';
+  fitText(ctx, 'Most Active Members', 340, 234, 1050, 600, 60, 40);
+  return canvas.encode('png');
+}
+
+/** "412 pts  🔥 26", centrat: punctele sunt cea mai mare cifra de pe card. */
+function drawPoints(ctx, user, x, y, accent) {
+  const parts = [
+    [number.format(user.points), 84, accent, 0],
+    ['pts', 46, accent, 12],
+    [`🔥 ${user.streak}`, 50, '#f1f3f6', 36],
+  ];
+  const widths = parts.map(([text, size, , gap]) => {
+    ctx.font = font(800, size);
+    return ctx.measureText(text).width + gap;
+  });
+  ctx.save();
+  ctx.textAlign = 'left';
+  let left = x - widths.reduce((a, b) => a + b, 0) / 2;
+  parts.forEach(([text, size, color, gap], i) => {
+    ctx.font = font(800, size);
+    ctx.fillStyle = color;
+    ctx.fillText(text, left + gap, y);
+    left += widths[i];
+  });
+  ctx.restore();
+}
+
+async function drawCard(ctx, user, index, title) {
+  const { accent, badge, badgeY, avatar: [cx, cy, r], stats } = LAYOUT[index];
+  const { x, scale } = PODIUM[index];
+  const template = await loadTemplate(`rank${index + 1}`);
+  ctx.save();
+  ctx.translate(x, PODIUM_H - CARD_H * scale);
+  ctx.scale(scale, scale);
 
   // Avatarul e sub sablon: coroana ramane deasupra lui.
   ctx.save();
@@ -67,10 +194,23 @@ async function drawCard(ctx, user, index, x, y) {
 
   ctx.textAlign = 'center';
   ctx.fillStyle = '#ffffff';
-  fitText(ctx, user?.name ?? 'Open spot', CARD_W / 2, 568, 620, 800, 70, 44);
+  fitText(ctx, user?.name ?? 'Open spot', CARD_W / 2, 541, 620, 800, 56, 42);
   if (user) {
+    drawPoints(ctx, user, CARD_W / 2, 635, accent);
+    const fill = ctx.createLinearGradient(0, badgeY - 48, 0, badgeY + 48);
+    fill.addColorStop(0, badge[0]);
+    fill.addColorStop(1, badge[1]);
+    ctx.font = font(800, 52);
+    const w = ctx.measureText(title).width + 88;
+    ctx.beginPath();
+    ctx.roundRect((CARD_W - w) / 2, badgeY - 48, w, 96, 26);
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 3;
+    ctx.stroke();
     ctx.fillStyle = accent;
-    fitText(ctx, `${number.format(user.points)} pts  •  🔥 ${user.streak}`, CARD_W / 2, 632, 620, 800, 50, 34);
+    ctx.fillText(title, CARD_W / 2, badgeY + 19);
   }
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
@@ -109,35 +249,9 @@ const ICONS = {
       ctx.stroke();
     }
   },
-  live(ctx) {
-    ctx.beginPath();
-    ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
-    ctx.fill();
-    for (const r of [13, 22]) {
-      for (const turn of [0, Math.PI]) {
-        ctx.beginPath();
-        ctx.arc(0, 0, r, turn - 0.8, turn + 0.8);
-        ctx.stroke();
-      }
-    }
-  },
-  media(ctx) {
-    ctx.beginPath();
-    ctx.roundRect(-20, -18, 40, 36, 6);
-    ctx.fill();
-    ctx.fillStyle = '#2b2e34';
-    ctx.beginPath();
-    ctx.arc(-9, -8, 4, 0, Math.PI * 2);
-    ctx.moveTo(-15, 12);
-    ctx.lineTo(-5, 0);
-    ctx.lineTo(1, 6);
-    ctx.lineTo(8, -3);
-    ctx.lineTo(16, 12);
-    ctx.fill();
-  },
 };
 
-function drawRow(ctx, user, rank, y) {
+function drawRow(ctx, user, rank, y, above) {
   const x = 40, w = WIDTH - 80, mid = y + ROW_H / 2;
   ctx.save();
   const back = ctx.createLinearGradient(x, 0, x + w, 0);
@@ -175,16 +289,21 @@ function drawRow(ctx, user, rank, y) {
   ctx.fillStyle = '#ffffff';
   fitText(ctx, user?.name ?? 'Open spot', 342, mid + 2, 540, 800, 62, 44);
   if (user) {
-    ctx.fillStyle = '#c3cee6';
-    fitText(ctx, `${number.format(user.points)} pts  •  🔥 ${user.streak}`, 920, mid + 2, 440, 800, 52, 36);
+    ctx.fillStyle = '#ffffff';
+    fitText(ctx, `${number.format(user.points)} pts`, 900, mid + 2, 330, 800, 66, 40);
+    ctx.fillStyle = '#f1f3f6';
+    fitText(ctx, `🔥 ${user.streak}`, 1248, mid + 2, 180, 800, 50, 36);
+    const gap = above.points - user.points;
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#f5cf6b';
+    fitText(ctx, gap ? `${number.format(gap)} pts to #${rank - 1}` : `Tied with #${rank - 1}`, WIDTH - 80, mid + 2, 330, 800, 50, 34);
+    ctx.textAlign = 'left';
     const values = [
       ['messages', number.format(user.messages)],
       ['voice', `${number.format(user.voiceHours)}h`],
-      ['live', `${number.format(user.liveHours)}h`],
-      ['media', number.format(user.media)],
     ];
     values.forEach(([icon, value], i) => {
-      const sx = [1400, 1668, 1896, 2124][i];
+      const sx = [1466, 1726][i];
       ctx.save();
       ctx.translate(sx, mid);
       ctx.fillStyle = ctx.strokeStyle = '#b4bbc9';
@@ -193,7 +312,7 @@ function drawRow(ctx, user, rank, y) {
       ICONS[icon](ctx);
       ctx.restore();
       ctx.fillStyle = '#f1f3f6';
-      fitText(ctx, value, sx + 38, mid + 2, i ? 156 : 190, 800, 50, 30);
+      fitText(ctx, value, sx + 38, mid + 2, 180, 800, 50, 30);
     });
   }
   ctx.restore();
@@ -201,14 +320,16 @@ function drawRow(ctx, user, rank, y) {
 
 /**
  * users: pana la 5, in ordine: { name, points, streak, messages, voiceHours, liveHours, media, avatar }
- * avatar: imagine incarcata cu loadImage (sau canvas).
+ * avatar: imagine incarcata cu loadImage (sau canvas). everyone: toti membrii, pentru titluri.
  */
-export async function renderCards(users) {
+export async function renderCards(users, everyone = users) {
   const canvas = createCanvas(WIDTH, HEIGHT);
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = BG;
   ctx.fillRect(0, 0, WIDTH, HEIGHT);
-  for (let i = 0; i < 3; i++) await drawCard(ctx, users[i], i, i * STEP, 0);
-  for (let i = 0; i < ROWS; i++) drawRow(ctx, users[3 + i], 4 + i, CARD_H + i * (ROW_H + ROW_GAP));
+  for (const i of [1, 2, 0]) await drawCard(ctx, users[i], i, users[i] && activityTitle(users[i], everyone));
+  for (let i = 0; i < ROWS; i++) {
+    drawRow(ctx, users[3 + i], 4 + i, PODIUM_H + i * (ROW_H + ROW_GAP), users[2 + i]);
+  }
   return canvas.encode('png');
 }
