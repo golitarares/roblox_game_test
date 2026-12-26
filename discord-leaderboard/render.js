@@ -12,7 +12,7 @@ for (const subset of ['latin', 'latin-ext', 'cyrillic', 'greek']) {
   }
   families.push(subset);
 }
-const font = (weight, size) =>
+export const font = (weight, size) =>
   `${weight} ${size}px ${families.map((s) => `"Inter-${s}-${weight}"`).join(', ')}, "Noto Color Emoji", "Segoe UI Emoji", sans-serif`;
 
 const BG = '#1f2125';
