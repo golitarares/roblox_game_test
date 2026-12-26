@@ -69,7 +69,7 @@ export function rankView({ name, monthRanking, allRanking, userId, month, self =
   const b = breakdownOf(me.row);
   const r = me.row;
   const lines = [
-    `**#${me.rank}** of ${n(monthRanking.length)} · **${n(me.points)} pts**${me.streak ? ` · 🔥 ${plural(me.streak, 'day')} in a row` : ''}`,
+    `**#${me.rank}** of ${n(monthRanking.length)} · **${n(me.points)} ${me.points === 1 ? 'pt' : 'pts'}**${me.streak ? ` · 🔥 ${plural(me.streak, 'day')} in a row` : ''}`,
     me.rank === 1 ? 'You are #1 this month! 👑' : gap ? `**${n(gap)} pts** to #${me.rank - 1}` : `Tied with #${me.rank - 1}`,
     '',
     `🎙️ Voice: ${n(Math.floor(r.voice_min / 60))}h ${r.voice_min % 60}m → ${n(b.voice)} pts`,

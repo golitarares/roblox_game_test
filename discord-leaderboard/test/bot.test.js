@@ -535,3 +535,24 @@ test('without Pin Messages the channel is still created (and asks only for what 
   assert.ok(!own.allow.includes(PermissionFlagsBits.PinMessages));
   assert.equal(lb.sent.length, 1);
 });
+
+test('private button replies are deleted a minute after the last click', async () => {
+  const ctx = setup();
+  await ready(ctx);
+  ctx.bot.replyTtl = 40;
+  const deleted = [];
+  const open = interaction('button', {
+    customId: 'lb:open:full',
+    reply: async () => ({ resource: { message: { id: 'm1' } } }),
+    deleteReply: async () => deleted.push('open'),
+  });
+  await ctx.bot.onInteraction(open);
+  await new Promise((r) => setTimeout(r, 25));
+  // A click on the reply restarts the minute; the newest interaction deletes it.
+  const nav = interaction('button', { customId: 'lb:full:a:0', message: { id: 'm1' }, deleteReply: async () => deleted.push('nav') });
+  await ctx.bot.onInteraction(nav);
+  await new Promise((r) => setTimeout(r, 25));
+  assert.deepEqual(deleted, []);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(deleted, ['nav']);
+});

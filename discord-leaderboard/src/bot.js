@@ -57,6 +57,8 @@ export const COMMANDS = [
 export class LeaderboardBot {
   constructor(client, activity, config, { render = renderBoard, fetchImage = fetch } = {}) {
     this.client = client;
+    this.replyTtl = 60_000; // private button replies disappear after a minute
+    this.replyTimers = new Map();
     this.activity = activity;
     this.config = config;
     this.render = render;
@@ -529,7 +531,7 @@ export class LeaderboardBot {
   async #command(i) {
     const ephemeral = { flags: MessageFlags.Ephemeral };
     if (i.commandName === 'top') {
-      await i.reply({ ...this.#full(i.options.getString('period') ?? 'm', 0), ...ephemeral });
+      await this.#open(i, this.#full(i.options.getString('period') ?? 'm', 0));
     } else if (i.commandName === 'profil') {
       const user = i.options.getUser('user') ?? i.user;
       const member = i.options.getMember('user') ?? (user.id === i.user.id ? i.member : null);
@@ -551,21 +553,41 @@ export class LeaderboardBot {
     }
   }
 
+  /** Delete a private reply a minute after the last click on it. */
+  #expire(i, key) {
+    clearTimeout(this.replyTimers.get(key));
+    const t = setTimeout(() => {
+      this.replyTimers.delete(key);
+      i.deleteReply().catch(() => {});
+    }, this.replyTtl);
+    t.unref?.();
+    this.replyTimers.set(key, t);
+  }
+
+  async #open(i, view) {
+    const res = await i.reply({ ...view, flags: MessageFlags.Ephemeral, withResponse: true });
+    this.#expire(i, res?.resource?.message?.id ?? i.id);
+  }
+
+  async #change(i, view) {
+    await i.update(view);
+    if (i.message?.flags?.has?.(MessageFlags.Ephemeral) ?? true) this.#expire(i, i.message?.id ?? i.id);
+  }
+
   async #button(i) {
     const [ns, kind, a, b] = i.customId.split(':');
     if (ns !== 'lb') return;
-    const ephemeral = { flags: MessageFlags.Ephemeral };
     if (kind === 'open') {
-      if (a === 'full') return i.reply({ ...this.#full('m', 0), ...ephemeral });
-      if (a === 'rank') return i.reply({ ...this.#rank(i.user.id, i.member?.displayName ?? i.user.username, true), ...ephemeral });
-      if (a === 'rewards') return i.reply({ ...rewardsView(this.config.roleName), ...ephemeral });
-      if (a === 'history') return i.reply({ ...this.#history(), ...ephemeral });
+      if (a === 'full') return this.#open(i, this.#full('m', 0));
+      if (a === 'rank') return this.#open(i, this.#rank(i.user.id, i.member?.displayName ?? i.user.username, true));
+      if (a === 'rewards') return this.#open(i, rewardsView(this.config.roleName));
+      if (a === 'history') return this.#open(i, this.#history());
     }
-    if (kind === 'full') return i.update(this.#full(a === 'a' ? 'a' : 'm', Number.parseInt(b, 10) || 0));
+    if (kind === 'full') return this.#change(i, this.#full(a === 'a' ? 'a' : 'm', Number.parseInt(b, 10) || 0));
   }
 
   async #select(i) {
-    if (i.customId === 'lb:hist:y') return i.update(this.#history({ year: i.values[0] }));
-    if (i.customId === 'lb:hist:m') return i.update(this.#history({ month: i.values[0] }));
+    if (i.customId === 'lb:hist:y') return this.#change(i, this.#history({ year: i.values[0] }));
+    if (i.customId === 'lb:hist:m') return this.#change(i, this.#history({ month: i.values[0] }));
   }
 }
