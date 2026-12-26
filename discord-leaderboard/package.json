@@ -3,11 +3,20 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning index.js",
+    "setup": "node setup.js",
+    "invite": "node setup.js --invite",
+    "test": "LB_QUIET=1 node --disable-warning=ExperimentalWarning --test \"test/*.test.js\"",
     "preview": "node preview.js",
     "banner": "node make-banner.js"
   },
   "dependencies": {
     "@fontsource/inter": "^5.2.8",
-    "@napi-rs/canvas": "^0.1.80"
+    "@napi-rs/canvas": "^0.1.80",
+    "discord.js": "^14.29.0"
+  },
+  "description": "Discord bot with a monthly activity leaderboard (voice, streaming, messages, media, streaks)",
+  "engines": {
+    "node": ">=22.13"
   }
 }

@@ -1,7 +1,8 @@
-// Deseneaza cardurile primilor 3 si liniile pentru locurile 4 si 5. Bannerul (templates/banner.png) e o poza separata, care nu se schimba.
+// Draws the leaderboard: the banner on top, cards for places 1-3 and rows for places 4 and 5.
 import { createCanvas, loadImage, GlobalFonts } from '@napi-rs/canvas';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
 
 const require = createRequire(import.meta.url);
 const families = [];
@@ -12,6 +13,14 @@ for (const subset of ['latin', 'latin-ext', 'cyrillic', 'greek']) {
   }
   families.push(subset);
 }
+// Android has no font config, so its color emoji font is registered by hand.
+for (const path of ['/system/fonts/NotoColorEmoji.ttf', '/system/fonts/NotoColorEmojiLegacy.ttf', '/system/fonts/HwColorEmoji.ttf', '/system/fonts/SamsungColorEmoji.ttf']) {
+  if (existsSync(path)) {
+    GlobalFonts.registerFromPath(path, 'Noto Color Emoji');
+    break;
+  }
+}
+
 export const font = (weight, size) =>
   `${weight} ${size}px ${families.map((s) => `"Inter-${s}-${weight}"`).join(', ')}, "Noto Color Emoji", "Segoe UI Emoji", sans-serif`;
 
@@ -32,6 +41,12 @@ const LAYOUT = [
   { accent: '#f0ab7e', avatar: [412, 349, 131], stats: [[172, 733], [499, 733], [172, 826], [499, 826]] },
 ];
 
+const templates = new Map();
+async function loadTemplate(name) {
+  if (!templates.has(name)) templates.set(name, await loadImage(fileURLToPath(new URL(`./templates/${name}.png`, import.meta.url))));
+  return templates.get(name);
+}
+
 const number = new Intl.NumberFormat('en-US');
 
 /** Micsoreaza textul pana incape, apoi il taie cu "…". */
@@ -50,7 +65,7 @@ function fitText(ctx, text, x, y, maxWidth, weight, size, minSize) {
 
 async function drawCard(ctx, user, index, x, y) {
   const { accent, avatar: [cx, cy, r], stats } = LAYOUT[index];
-  const template = await loadImage(fileURLToPath(new URL(`./templates/rank${index + 1}.png`, import.meta.url)));
+  const template = await loadTemplate(`rank${index + 1}`);
   ctx.save();
   ctx.translate(x, y);
 
@@ -200,8 +215,8 @@ function drawRow(ctx, user, rank, y) {
 }
 
 /**
- * users: pana la 5, in ordine: { name, points, streak, messages, voiceHours, liveHours, media, avatar }
- * avatar: imagine incarcata cu loadImage (sau canvas).
+ * users: up to 5, in order: { name, points, streak, messages, voiceHours, liveHours, media, avatar }
+ * avatar: an image loaded with loadImage (or a canvas).
  */
 export async function renderCards(users) {
   const canvas = createCanvas(WIDTH, HEIGHT);
@@ -211,4 +226,38 @@ export async function renderCards(users) {
   for (let i = 0; i < 3; i++) await drawCard(ctx, users[i], i, i * STEP, 0);
   for (let i = 0; i < ROWS; i++) drawRow(ctx, users[3 + i], 4 + i, CARD_H + i * (ROW_H + ROW_GAP));
   return canvas.encode('png');
+}
+
+/** The full picture posted in Discord: banner + cards, as one image. */
+export async function renderBoard(users, format = 'png') {
+  const cards = await loadImage(await renderCards(users));
+  const banner = await loadTemplate('banner');
+  const bannerH = Math.round((cards.width * banner.height) / banner.width);
+  const canvas = createCanvas(cards.width, bannerH + 16 + cards.height);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = BG;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(banner, 0, 0, cards.width, bannerH);
+  ctx.drawImage(cards, 0, bannerH + 16);
+  return format === 'jpeg' ? canvas.encode('jpeg', 92) : canvas.encode('png');
+}
+
+const AVATAR_COLORS = [['#5b6cff', '#c04bd8'], ['#8fb7e8', '#5a5fb0'], ['#e2586a', '#6a2b63'], ['#2fa7a0', '#1d4f7a'], ['#e79a3c', '#a8412f']];
+
+/** Stand-in avatar (gradient + first letter) when the real one cannot be downloaded. */
+export function letterAvatar(name, seed = name) {
+  const [from, to] = AVATAR_COLORS[[...String(seed)].reduce((h, ch) => (h * 31 + ch.codePointAt(0)) >>> 0, 7) % AVATAR_COLORS.length];
+  const c = createCanvas(256, 256);
+  const x = c.getContext('2d');
+  const g = x.createLinearGradient(0, 0, 256, 256);
+  g.addColorStop(0, from);
+  g.addColorStop(1, to);
+  x.fillStyle = g;
+  x.fillRect(0, 0, 256, 256);
+  x.fillStyle = '#fff';
+  x.font = font(800, 130);
+  x.textAlign = 'center';
+  x.textBaseline = 'middle';
+  x.fillText([...new Intl.Segmenter().segment(String(name).trim() || '?')][0].segment.toUpperCase(), 128, 134);
+  return c;
 }
