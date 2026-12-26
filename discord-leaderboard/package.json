@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "preview": "node preview.js"
+    "preview": "node preview.js",
+    "banner": "node make-banner.js"
   },
   "dependencies": {
     "@fontsource/inter": "^5.2.8",
