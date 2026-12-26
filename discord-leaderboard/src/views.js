@@ -24,13 +24,9 @@ export function boardButtons() {
   ];
 }
 
-/** The embed that holds the leaderboard picture. */
-export function boardEmbed(imageName) {
-  return new EmbedBuilder()
-    .setColor(GOLD)
-    .setImage(`attachment://${imageName}`)
-    .setFooter({ text: 'Keep chatting to climb the leaderboard! · Last updated' })
-    .setTimestamp(new Date());
+/** Small text under the picture. The picture is a plain attachment (no embed frame) so Discord shows it larger. */
+export function boardCaption(now = new Date()) {
+  return `-# Keep chatting to climb the leaderboard! · Last updated <t:${Math.floor(now.getTime() / 1000)}:R>`;
 }
 
 /** scope: "m" (this month) or "a" (all time). */
@@ -38,7 +34,7 @@ export function fullView(ranking, { scope, page, month }) {
   const pages = Math.max(1, Math.ceil(ranking.length / PAGE_SIZE));
   const p = Math.min(Math.max(0, page), pages - 1);
   const slice = ranking.slice(p * PAGE_SIZE, (p + 1) * PAGE_SIZE);
-  const lines = slice.map((e) => `${place(e.rank)} **${safe(e.name)}** · ${n(e.points)} pts${e.streak ? ` · 🔥 ${e.streak}` : ''}`);
+  const lines = slice.map((e) => `${place(e.rank)} **${safe(e.name)}** · ${n(e.points)} ${e.points === 1 ? 'pt' : 'pts'}${e.streak ? ` · 🔥 ${e.streak}` : ''}`);
   const embed = new EmbedBuilder()
     .setColor(GOLD)
     .setTitle(scope === 'a' ? '🏆 All-Time Leaderboard' : `🏆 Leaderboard · ${monthLabel(month)}`)

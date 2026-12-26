@@ -85,7 +85,7 @@ async function drawCard(ctx, user, index, x, y) {
   fitText(ctx, user?.name ?? 'Open spot', CARD_W / 2, 568, 620, 800, 70, 44);
   if (user) {
     ctx.fillStyle = accent;
-    fitText(ctx, `${number.format(user.points)} pts  •  🔥 ${user.streak}`, CARD_W / 2, 632, 620, 800, 50, 34);
+    fitText(ctx, `${number.format(user.points)} ${user.points === 1 ? 'pt' : 'pts'}  •  🔥 ${user.streak}`, CARD_W / 2, 632, 620, 800, 50, 34);
   }
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
@@ -191,7 +191,7 @@ function drawRow(ctx, user, rank, y) {
   fitText(ctx, user?.name ?? 'Open spot', 342, mid + 2, 540, 800, 62, 44);
   if (user) {
     ctx.fillStyle = '#c3cee6';
-    fitText(ctx, `${number.format(user.points)} pts  •  🔥 ${user.streak}`, 920, mid + 2, 440, 800, 52, 36);
+    fitText(ctx, `${number.format(user.points)} ${user.points === 1 ? 'pt' : 'pts'}  •  🔥 ${user.streak}`, 920, mid + 2, 440, 800, 52, 36);
     const values = [
       ['messages', number.format(user.messages)],
       ['voice', `${number.format(user.voiceHours)}h`],

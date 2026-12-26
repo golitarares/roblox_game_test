@@ -97,12 +97,13 @@ test('real discord.js objects: voice counting, channel, role, leaderboard post, 
   assert.deepEqual(m(ids.b), { voice_min: 2, live_min: 0 });
   assert.deepEqual(m(ids.c), {});
 
-  // First post: one JPEG file, embed pointing at it, 4 buttons, pinned.
+  // First post: one JPEG file shown as a plain picture (no embed frame), caption, 4 buttons, pinned.
   const post = route('POST', /^\/channels\/\d+\/messages$/)[0];
   assert.equal(post.files.length, 1);
   assert.equal(post.files[0].name, 'leaderboard.jpg');
   assert.equal(post.files[0].data.subarray(0, 3).toString('hex'), 'ffd8ff'); // JPEG
-  assert.equal(post.body.embeds[0].image.url, 'attachment://leaderboard.jpg');
+  assert.deepEqual(post.body.embeds, []);
+  assert.match(post.body.content, /^-# Keep chatting.*<t:\d+:R>$/);
   assert.equal(post.body.components[0].components.length, 4);
   assert.ok(requests.some((o) => o.method === 'PUT' && /pins/.test(o.fullRoute)));
 

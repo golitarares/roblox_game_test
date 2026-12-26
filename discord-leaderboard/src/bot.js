@@ -13,7 +13,7 @@ import {
 import { loadImage } from '@napi-rs/canvas';
 import { renderBoard, letterAvatar } from '../render.js';
 import { monthKey } from './time.js';
-import { boardButtons, boardEmbed, fullView, historyView, rankView, rewardsView, winnersText } from './views.js';
+import { boardButtons, boardCaption, fullView, historyView, rankView, rewardsView, winnersText } from './views.js';
 
 const TICK_MS = 60_000;
 const IMAGE_NAME = 'leaderboard.jpg';
@@ -368,7 +368,8 @@ export class LeaderboardBot {
     const users = await Promise.all(top.map(async (e) => ({ ...e, avatar: await this.#avatar(e) })));
     const image = await this.render(users, 'jpeg');
     const payload = {
-      embeds: [boardEmbed(IMAGE_NAME)],
+      content: boardCaption(now),
+      embeds: [],
       components: boardButtons(),
       files: [new AttachmentBuilder(image, { name: IMAGE_NAME })],
     };
