@@ -18,7 +18,8 @@ export const RULES = {
 /** Points of one month row from the database. */
 export function pointsOf(row) {
   if (!row) return 0;
-  return (
+  // An admin can take points away, but a month never goes below 0 (so it cannot eat other months' points).
+  return Math.max(0,
     Math.floor(row.voice_min / RULES.voiceMinutesPerPoint) +
     Math.floor(row.live_min / RULES.liveMinutesPerPoint) +
     Math.floor(row.messages / RULES.messagesPerPoint) +
@@ -26,7 +27,7 @@ export function pointsOf(row) {
     Math.floor(row.videos / RULES.videosPerPoint) +
     row.active_days * RULES.activeDayPoints +
     row.bonus +
-    row.adjust
+    row.adjust,
   );
 }
 
@@ -50,8 +51,9 @@ export function breakdownOf(row) {
  */
 export function advanceStreak(state, today, daysBetween) {
   const { streak = 0, lastActive = null, graceDay = null } = state;
-  if (lastActive === today) return { ...state, bonus: false };
   const gap = lastActive ? daysBetween(lastActive, today) : Infinity;
+  // Same day, or an older day processed late: nothing changes (dates only move forward).
+  if (gap < 1) return { streak, lastActive, graceDay, bonus: false };
   const graceFree = !graceDay || daysBetween(graceDay, today) >= RULES.graceDays;
   let next = { streak: 1, lastActive: today, graceDay };
   if (gap === 1) next.streak = streak + 1;

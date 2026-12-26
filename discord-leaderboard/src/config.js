@@ -18,6 +18,7 @@ export const PERMISSIONS = new PermissionsBitField([
   PermissionFlagsBits.AttachFiles,
   PermissionFlagsBits.ReadMessageHistory,
   PermissionFlagsBits.ManageMessages,
+  PermissionFlagsBits.PinMessages,
   PermissionFlagsBits.ManageChannels,
   PermissionFlagsBits.ManageRoles,
 ]).bitfield;

@@ -6,7 +6,14 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULTS, appIdFromToken, inviteLink } from './src/config.js';
 
 const file = fileURLToPath(new URL('./config.json', import.meta.url));
-const current = existsSync(file) ? { ...DEFAULTS, ...JSON.parse(readFileSync(file, 'utf8')) } : { ...DEFAULTS };
+let current = { ...DEFAULTS };
+if (existsSync(file)) {
+  try {
+    current = { ...DEFAULTS, ...JSON.parse(readFileSync(file, 'utf8')) };
+  } catch {
+    console.log('config.json era stricat; îl fac din nou.');
+  }
+}
 
 if (process.argv.includes('--invite')) {
   const id = appIdFromToken(current.token);

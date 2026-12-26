@@ -9,7 +9,7 @@ const MEDALS = ['🥇', '🥈', '🥉'];
 const number = new Intl.NumberFormat('en-US');
 const n = (v) => number.format(v);
 const place = (rank) => MEDALS[rank - 1] ?? `\`#${rank}\``;
-const safe = (name) => escapeMarkdown(String(name ?? 'Unknown')).slice(0, 80);
+const safe = (name) => escapeMarkdown([...new Intl.Segmenter().segment(String(name ?? 'Unknown'))].slice(0, 60).map((x) => x.segment).join(''));
 const plural = (v, one, many = `${one}s`) => `${n(v)} ${v === 1 ? one : many}`;
 
 /** The 4 buttons under the leaderboard picture. */

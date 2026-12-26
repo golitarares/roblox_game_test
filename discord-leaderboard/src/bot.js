@@ -71,6 +71,9 @@ export class LeaderboardBot {
     this.ticking = false;
     this.timer = null;
     this.boardQueue = Promise.resolve();
+    this.boardBusy = false;
+    this.starting = false;
+    this.ticks = 0;
   }
 
   start() {
@@ -79,6 +82,9 @@ export class LeaderboardBot {
     c.on(Events.GuildCreate, (guild) => this.#safe('server nou', () => this.onGuild(guild)));
     c.on(Events.MessageCreate, (msg) => this.#safe('mesaj', () => this.onMessage(msg)));
     c.on(Events.MessageDelete, (msg) => this.#safe('mesaj șters', () => this.onMessageDelete(msg)));
+    c.on(Events.MessageBulkDelete, (msgs) => this.#safe('mesaje șterse', () => msgs.has(this.message?.id) && this.onMessageDelete(this.message)));
+    c.on(Events.GuildAvailable, (guild) => this.#safe('server disponibil', () => this.onGuild(guild)));
+    c.on(Events.GuildDelete, (guild) => this.#safe('server părăsit', () => this.onGuildRemoved(guild)));
     c.on(Events.ChannelDelete, (ch) => this.#safe('canal șters', () => this.onChannelDelete(ch)));
     c.on(Events.InteractionCreate, (i) => this.#safe('buton/comandă', () => this.onInteraction(i)));
     c.on(Events.Error, (err) => log('Eroare Discord:', err.message));
@@ -110,8 +116,14 @@ export class LeaderboardBot {
   }
 
   async onGuild(guild) {
-    if (this.guild) return;
+    if (this.guild || this.starting) return;
     if (this.config.guildId && guild.id !== this.config.guildId) return;
+    if (!guild.available) {
+      // Discord outage: the server's data is not loaded yet. GuildAvailable calls this again.
+      log(`Serverul ${guild.id} nu e disponibil încă (problemă la Discord); aștept.`);
+      return;
+    }
+    this.starting = true;
     this.guild = guild;
     log(`Server: ${guild.name}`);
     this.#checkPermissions();
@@ -120,12 +132,24 @@ export class LeaderboardBot {
     await this.#safe('crearea canalului', () => this.ensureChannel());
     await this.#safe('crearea rolului', () => this.ensureRole());
     this.timer = setInterval(() => this.tick(), TICK_MS);
+    this.starting = false;
     await this.tick();
+  }
+
+  /** The bot was kicked (or the server deleted): stop until it is invited again. */
+  onGuildRemoved(guild) {
+    if (!this.guild || guild.id !== this.guild.id || !guild.available) return;
+    log('Botul a fost scos de pe server. Aștept să fie invitat din nou.');
+    this.stop();
+    this.guild = null;
+    this.channel = null;
+    this.message = null;
+    this.lastSignature = null;
   }
 
   #checkPermissions() {
     const me = this.guild.members.me;
-    const needed = ['ViewChannel', 'SendMessages', 'EmbedLinks', 'AttachFiles', 'ReadMessageHistory', 'ManageMessages', 'ManageChannels', 'ManageRoles'];
+    const needed = ['ViewChannel', 'SendMessages', 'EmbedLinks', 'AttachFiles', 'ReadMessageHistory', 'ManageMessages', 'PinMessages', 'ManageChannels', 'ManageRoles'];
     const missing = needed.filter((p) => !me?.permissions.has(PermissionFlagsBits[p]));
     if (missing.length) log('Atenție, botului îi lipsesc permisiunile:', missing.join(', '), '- invită-l din nou cu linkul din README.');
   }
@@ -161,6 +185,7 @@ export class LeaderboardBot {
               PermissionFlagsBits.AttachFiles,
               PermissionFlagsBits.ReadMessageHistory,
               PermissionFlagsBits.ManageMessages,
+              PermissionFlagsBits.PinMessages,
             ],
           },
         ],
@@ -195,22 +220,42 @@ export class LeaderboardBot {
     return role;
   }
 
-  /** Runs every minute. */
+  /** Runs every minute. Voice and the month end never wait for the picture, so a slow upload loses no minutes. */
   async tick(now = new Date()) {
-    if (this.ticking || !this.guild) return;
-    this.ticking = true;
-    try {
-      await this.#safe('schimbarea lunii', () => this.rollover(now));
-      await this.#safe('numărarea pe voce', () => this.countVoice(now));
-      await this.#safe('actualizarea topului', () => this.updateBoard({ now }));
-      if (now.getMinutes() === 0 && now.getHours() === 4) this.activity.prune(now);
-    } finally {
-      this.ticking = false;
+    if (!this.guild) return;
+    if (!this.ticking) {
+      this.ticking = true;
+      try {
+        await this.#safe('schimbarea lunii', () => this.rollover(now));
+        await this.#safe('pașii de final de lună', () => this.finishMonth());
+        // A restart in the same minute must not count that minute twice.
+        const minute = now.toISOString().slice(0, 16);
+        if (this.activity.getMeta('lastVoiceMinute') !== minute) {
+          await this.#safe('numărarea pe voce', () => this.countVoice(now));
+          this.activity.setMeta('lastVoiceMinute', minute);
+        }
+        const day = now.toISOString().slice(0, 10);
+        if (this.activity.getMeta('pruned') !== day) {
+          this.activity.prune(now);
+          this.activity.setMeta('pruned', day);
+        }
+      } finally {
+        this.ticking = false;
+      }
     }
+    if (this.boardBusy) return; // the previous picture is still uploading; the next tick catches up
+    this.boardBusy = true;
+    // Every 10 minutes the message is checked on Discord even if nothing changed (in case an event was missed).
+    const check = ++this.ticks % 10 === 0;
+    await this.#safe('actualizarea topului', () => this.updateBoard({ now, check })).finally(() => (this.boardBusy = false));
   }
 
   /** One minute for everyone in a voice channel with at least 2 people who can hear (mute is fine). */
   countVoice(now = new Date()) {
+    this.activity.transaction(() => this.#countVoice(now));
+  }
+
+  #countVoice(now) {
     for (const ch of this.guild.channels.cache.values()) {
       if (!ch.isVoiceBased?.() || ch.id === this.guild.afkChannelId) continue;
       const people = [...ch.members.values()].filter((m) => !m.user.bot && !m.voice.deaf);
@@ -272,12 +317,12 @@ export class LeaderboardBot {
     }
   }
 
-  async #boardMessage() {
-    if (this.message) return this.message;
+  async #boardMessage(check = false) {
+    if (this.message && !check) return this.message;
     const id = this.activity.getMeta('boardMessage');
     if (!id) return null;
     try {
-      this.message = await this.channel.messages.fetch(id);
+      this.message = await this.channel.messages.fetch({ message: id, force: true });
       return this.message;
     } catch (err) {
       if (!isUnknown(err)) throw err;
@@ -310,13 +355,13 @@ export class LeaderboardBot {
     return run;
   }
 
-  async #updateBoard({ force = false, now = new Date() } = {}) {
+  async #updateBoard({ force = false, now = new Date(), check = false } = {}) {
     if (!this.guild) return;
     if (!this.channel || !this.guild.channels.cache.has(this.channel.id)) await this.ensureChannel();
     const month = monthKey(now);
     const top = this.activity.ranking(month, now).slice(0, 5);
     const signature = JSON.stringify([month, top.map((e) => [e.userId, e.name, e.avatar, e.points, e.streak, e.messages, e.voiceHours, e.liveHours, e.media])]);
-    let message = await this.#boardMessage();
+    let message = await this.#boardMessage(check);
     if (message && !force && signature === this.lastSignature) return;
 
     const users = await Promise.all(top.map(async (e) => ({ ...e, avatar: await this.#avatar(e) })));
@@ -337,7 +382,7 @@ export class LeaderboardBot {
     if (!message) {
       message = await this.channel.send(payload);
       this.activity.setMeta('boardMessage', message.id);
-      await message.pin().catch((err) => log('Nu pot fixa mesajul (lipsește Manage Messages?):', err.message));
+      await message.pin().catch((err) => log('Nu pot fixa mesajul (lipsește permisiunea Pin Messages?):', err.message));
     }
     this.message = message;
     this.lastSignature = signature;
@@ -372,53 +417,80 @@ export class LeaderboardBot {
   async rollover(now = new Date()) {
     const current = monthKey(now);
     const stored = this.activity.getMeta('month');
-    if (stored === current) return;
     if (!stored) {
       this.activity.setMeta('month', current);
       return;
     }
+    // Months only move forward: a phone clock that is wrong for a while must not close a month early.
+    if (current <= stored) return;
     const top = this.activity.ranking(stored, now).slice(0, 10);
     this.activity.closeMonth(stored, current, top);
     log(`Luna ${stored} s-a încheiat. Câștigători: ${top.slice(0, 3).map((e) => e.name).join(', ') || 'nimeni'}.`);
     this.lastSignature = null;
     this.prevTop3 = null;
-    const winners = top.slice(0, 3);
-    await this.#safe('rolul de top 3', () => this.moveRole(winners.map((e) => e.userId)));
-    const text = winnersText(stored, winners, this.config.roleName);
-    if (text) {
-      await this.#safe('anunțul câștigătorilor', async () => {
-        const ch = await this.#announceChannel();
-        await ch?.send({ content: text, allowedMentions: { users: winners.map((e) => e.userId) } });
-      });
+  }
+
+  /** Gives the role and announces the winners of the month just closed; retried every minute until both work. */
+  async finishMonth() {
+    const pending = JSON.parse(this.activity.getMeta('pendingClose') ?? 'null');
+    if (!pending) return;
+    const ids = pending.winners.map((e) => e.userId);
+    if (!pending.role) {
+      pending.role = await this.moveRole(ids);
+      this.activity.setMeta('pendingClose', JSON.stringify(pending));
+    }
+    if (!pending.announce) {
+      const ch = await this.#announceChannel();
+      if (ch) {
+        await ch.send({ content: winnersText(pending.month, pending.winners, this.config.roleName), allowedMentions: { users: ids } });
+        pending.announce = true;
+        this.activity.setMeta('pendingClose', JSON.stringify(pending));
+      }
+    }
+    // Gives up on the role after 3 days (for example if the bot's role is too low), so it does not try forever.
+    const stale = pending.tries > 3 * 24 * 60;
+    if ((pending.role && pending.announce) || stale) {
+      if (stale) log('Nu am reușit să dau rolul de top 3; verifică permisiunile botului.');
+      this.activity.setMeta('pendingClose', null);
+    } else {
+      pending.tries = (pending.tries ?? 0) + 1;
+      this.activity.setMeta('pendingClose', JSON.stringify(pending));
     }
   }
 
   /** The role goes to this month's winners and is taken from last month's. */
   async moveRole(winnerIds) {
     const role = await this.ensureRole();
-    if (!role) return;
+    if (!role) return false;
     const holders = new Set(JSON.parse(this.activity.getMeta('roleHolders') ?? '[]'));
     for (const m of role.members.values()) holders.add(m.id);
+    const keep = new Set(); // people who still have the role (won, or could not be removed yet)
+    let ok = true;
     for (const id of holders) {
       if (winnerIds.includes(id)) continue;
       try {
         const member = await this.guild.members.fetch(id);
         await member.roles.remove(role, 'No longer in the top 3');
       } catch (err) {
-        if (!isUnknown(err)) log(`Nu pot lua rolul de la ${id}:`, err.message);
+        if (isUnknown(err)) continue; // left the server
+        log(`Nu pot lua rolul de la ${id}:`, err.message);
+        keep.add(id);
+        ok = false;
       }
     }
-    const given = [];
     for (const id of winnerIds) {
       try {
         const member = await this.guild.members.fetch(id);
         await member.roles.add(role, 'Top 3 of the month');
-        given.push(id);
+        keep.add(id);
       } catch (err) {
-        if (!isUnknown(err)) log(`Nu pot da rolul lui ${id} (rolul botului trebuie să fie deasupra rolului ${role.name}):`, err.message);
+        if (isUnknown(err)) continue;
+        log(`Nu pot da rolul lui ${id} (rolul botului trebuie să fie deasupra rolului ${role.name}):`, err.message);
+        ok = false;
       }
     }
-    this.activity.setMeta('roleHolders', JSON.stringify(given));
+    this.activity.setMeta('roleHolders', JSON.stringify([...keep]));
+    return ok;
   }
 
   async onInteraction(i) {

@@ -119,6 +119,8 @@ test('real discord.js objects: voice counting, channel, role, leaderboard post, 
   for (let i = 0; i < 61; i++) activity.recordVoiceMinute(ids.a, {}, new Date(Date.UTC(2000, 0, 10, 10, i)));
   activity.setProfile(ids.a, 'ana', null);
   await bot.rollover(new Date());
+  await bot.finishMonth();
+  assert.equal(activity.getMeta("pendingClose"), null, "month end finished");
   assert.ok(requests.some((o) => o.method === 'PUT' && o.fullRoute.startsWith(`/guilds/${G}/members/${ids.a}/roles/`)));
   const announce = route('POST', `/channels/${GENERAL}/messages`)[0];
   assert.match(announce.body.content, /January 2000 winners/);

@@ -29,6 +29,14 @@ function loadConfig() {
   return config;
 }
 
+function isThisBot(pid) {
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('index.js');
+  } catch {
+    return !existsSync('/proc/self/cmdline'); // no /proc (Windows, macOS): trust the pid
+  }
+}
+
 /** Only one copy may run, or every minute would be counted twice. Exit code 3 = already running. */
 function lockOrExit() {
   const file = here('./data/bot.pid');
@@ -36,9 +44,10 @@ function lockOrExit() {
     const pid = Number(readFileSync(file, 'utf8'));
     let alive = false;
     try {
-      alive = pid > 0 && pid !== process.pid && process.kill(pid, 0);
-    } catch (err) {
-      alive = err.code === 'EPERM';
+      // After a phone restart the old number can belong to another program: it must really be this bot.
+      alive = pid > 0 && pid !== process.pid && process.kill(pid, 0) && isThisBot(pid);
+    } catch {
+      alive = false; // no such process, or another app's (EPERM)
     }
     if (alive) {
       console.log(`Botul rulează deja (proces ${pid}). Nu pornesc a doua copie.`);

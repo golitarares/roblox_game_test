@@ -28,13 +28,18 @@ CREATE TABLE IF NOT EXISTS history (
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 `;
 
+/** Discord ids are numbers written as text: shorter = older account. */
+const compareIds = (a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
+
 const STAT_COLUMNS = ['voice_min', 'live_min', 'messages', 'images', 'videos', 'active_days', 'bonus', 'adjust'];
 
 export class Activity {
   /** file: path of the database, or ":memory:" for tests */
   constructor(file) {
     this.db = new DatabaseSync(file);
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;');
+    this.depth = 0;
+    this.adds = new Map();
     this.db.exec(SCHEMA);
     this.lastMessageAt = new Map(); // userId -> ms, for the 1 message/minute rule
     const q = (sql) => this.db.prepare(sql);
@@ -63,8 +68,11 @@ export class Activity {
     this.db.close();
   }
 
+  /** Runs fn in one transaction; calls inside another transaction join it. */
   transaction(fn) {
+    if (this.depth > 0) return fn();
     this.db.exec('BEGIN');
+    this.depth++;
     try {
       const result = fn();
       this.db.exec('COMMIT');
@@ -72,6 +80,8 @@ export class Activity {
     } catch (err) {
       this.db.exec('ROLLBACK');
       throw err;
+    } finally {
+      this.depth--;
     }
   }
 
@@ -99,8 +109,12 @@ export class Activity {
   }
 
   #add(table, column, amount, userId, key) {
-    const keyColumn = table === 'monthly' ? 'month' : 'day';
-    this.db.prepare(`UPDATE ${table} SET ${column} = ${column} + ? WHERE user_id = ? AND ${keyColumn} = ?`).run(amount, userId, key);
+    const id = `${table}.${column}`;
+    if (!this.adds.has(id)) {
+      const keyColumn = table === 'monthly' ? 'month' : 'day';
+      this.adds.set(id, this.db.prepare(`UPDATE ${table} SET ${column} = ${column} + ? WHERE user_id = ? AND ${keyColumn} = ?`));
+    }
+    this.adds.get(id).run(amount, userId, key);
   }
 
   /** Active day: +1 pt and the streak moves on (once per day). */
@@ -196,7 +210,7 @@ export class Activity {
     return rows
       .map((row) => ({ ...this.#entry(row, users, today), points: month ? pointsOf(row) : row.points }))
       .filter((e) => e.points > 0)
-      .sort((a, b) => b.points - a.points || b.row.voice_min + b.row.messages - (a.row.voice_min + a.row.messages) || (a.userId < b.userId ? -1 : 1))
+      .sort((a, b) => b.points - a.points || b.row.voice_min + b.row.messages - (a.row.voice_min + a.row.messages) || compareIds(a.userId, b.userId))
       .map((e, i) => ({ ...e, rank: i + 1 }));
   }
 
@@ -210,6 +224,9 @@ export class Activity {
       this.db.prepare('DELETE FROM history WHERE month = ?').run(month);
       for (const e of entries) this.sql.addHistory.run(month, e.rank, e.userId, e.name, e.points);
       this.setMeta('month', nextMonth);
+      // The role and the announcement need Discord; they are retried every minute until they work.
+      const winners = entries.slice(0, 3).map(({ rank, userId, name, points }) => ({ rank, userId, name, points }));
+      this.setMeta('pendingClose', JSON.stringify({ month, winners, role: false, announce: winners.length === 0 }));
     });
   }
 

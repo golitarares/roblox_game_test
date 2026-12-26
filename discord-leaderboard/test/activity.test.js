@@ -151,3 +151,22 @@ test('data survives a restart (file database)', async () => {
   a.close();
   rmSync(dir, { recursive: true });
 });
+
+test('an older day processed late does not break the streak', () => {
+  const state = { streak: 10, lastActive: '2026-12-10', graceDay: null };
+  const next = advanceStreak(state, '2026-12-09', daysBetween);
+  assert.deepEqual([next.streak, next.lastActive, next.bonus], [10, '2026-12-10', false]);
+});
+
+test('taking points away never makes a month negative (all time is not eaten)', () => {
+  const a = fresh();
+  for (let i = 0; i < 600; i++) a.recordVoiceMinute('u1', {}, minutes(at('2026-11-10'), i)); // 10 + 1
+  a.adjust('u1', -5, at('2026-12-10'));
+  assert.equal(a.ranking(null, at('2026-12-10'))[0].points, 11);
+});
+
+test('ties: the older Discord account (smaller id) goes first, compared as numbers', () => {
+  const a = fresh();
+  for (const id of ['1000000000000000000', '300000000000000000']) a.recordMessage(id, {}, at('2026-12-10'));
+  assert.deepEqual(a.ranking('2026-12', at('2026-12-10')).map((e) => e.userId), ['300000000000000000', '1000000000000000000']);
+});

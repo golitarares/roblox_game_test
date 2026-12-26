@@ -62,8 +62,8 @@ function textChannel(id, name) {
       return msg;
     },
     messages: {
-      async fetch(mid) {
-        const m = ch.stored.get(mid);
+      async fetch(arg) {
+        const m = ch.stored.get(typeof arg === 'object' ? arg.message : arg);
         if (!m || m.gone) throw unknown(10008);
         return m;
       },
@@ -77,6 +77,7 @@ function setup({ channels = [], members = [], config = {} } = {}) {
   const guild = {
     id: 'g1',
     name: 'Test server',
+    available: true,
     afkChannelId: 'afk',
     systemChannel: general,
     channels: {
@@ -393,4 +394,134 @@ test('a failed step at start (no permission for commands) does not stop the rest
   };
   const lb = await ready(ctx);
   assert.equal(lb.sent.length, 1);
+});
+
+// ---- Bugs found in review: each test fails on the earlier version ----
+
+test('a wrong phone clock does not close the month early or take the roles away', async () => {
+  const ctx = setup({ members: [person('a')] });
+  await ready(ctx);
+  ctx.activity.setMeta('month', '2027-06'); // the clock was in the future for a while
+  ctx.activity.setMeta('roleHolders', JSON.stringify(['a']));
+  await ctx.bot.tick(new Date('2026-12-15T10:00:00Z'));
+  assert.equal(ctx.activity.getMeta('month'), '2027-06');
+  assert.equal(ctx.activity.getMeta('pendingClose'), null);
+  assert.deepEqual(ctx.guild.members.list.get('a').roles.removed, []);
+});
+
+test('the role and announcement are retried until they work', async () => {
+  const ctx = setup({ members: [person('a'), person('old')] });
+  await ready(ctx);
+  ctx.activity.setMeta('roleHolders', JSON.stringify(['old']));
+  ctx.activity.setMeta('month', '2026-12');
+  ctx.activity.setProfile('a', 'Ana', null);
+  ctx.activity.recordMessage('a', {}, new Date('2026-12-10T10:00:00Z'));
+  const realFetch = ctx.guild.members.fetch;
+  ctx.guild.members.fetch = async () => {
+    throw Object.assign(new Error('network down'), { code: 'ECONNRESET' });
+  };
+  const sendGeneral = ctx.general.send;
+  ctx.general.send = async () => {
+    throw new Error('network down');
+  };
+  await ctx.bot.tick(new Date('2026-12-31T22:00:30Z'));
+  const pending = JSON.parse(ctx.activity.getMeta('pendingClose'));
+  assert.deepEqual([pending.role, pending.announce], [false, false]);
+  assert.deepEqual(JSON.parse(ctx.activity.getMeta('roleHolders')), ['old'], 'old holder remembered, not forgotten');
+  // Network is back a minute later.
+  ctx.guild.members.fetch = realFetch;
+  ctx.general.send = sendGeneral;
+  await ctx.bot.tick(new Date('2026-12-31T22:01:30Z'));
+  assert.equal(ctx.activity.getMeta('pendingClose'), null);
+  assert.deepEqual(ctx.guild.members.list.get('a').roles.added, ['r1']);
+  assert.deepEqual(ctx.guild.members.list.get('old').roles.removed, ['r1']);
+  assert.match(ctx.general.sent.at(-1).payload.content, /December 2026 winners/);
+});
+
+test('a slow picture upload does not lose voice minutes', async () => {
+  const ctx = setup({ channels: [voice('v1', [person('a'), person('b')])] });
+  await ready(ctx);
+  let release;
+  ctx.bot.render = () => new Promise((r) => (release = () => r(Buffer.from('x'))));
+  ctx.bot.lastSignature = null;
+  const t = new Date('2026-12-10T10:00:00Z');
+  const slow = ctx.bot.tick(t); // stuck uploading
+  await new Promise((r) => setTimeout(r, 10));
+  await ctx.bot.tick(new Date(t.getTime() + 60_000));
+  await ctx.bot.tick(new Date(t.getTime() + 120_000));
+  release();
+  await slow;
+  assert.equal(mins(ctx.activity, 'a').voice_min, 1 + 3, '1 at start + 3 ticks');
+});
+
+test('a restart within the same minute does not count that minute twice', async () => {
+  const ctx = setup({ channels: [voice('v1', [person('a'), person('b')])] });
+  await ready(ctx);
+  const t = new Date('2026-12-10T10:00:10Z');
+  await ctx.bot.tick(t);
+  await ctx.bot.tick(new Date('2026-12-10T10:00:50Z'));
+  assert.equal(mins(ctx.activity, 'a').voice_min, 1 + 1, '1 at start + 1 for 10:00');
+});
+
+test('a bulk delete of the leaderboard message puts it back', async () => {
+  const ctx = setup();
+  const lb = await ready(ctx);
+  const handlers = {};
+  ctx.client.on = (event, fn) => (handlers[event] = fn);
+  ctx.client.once = () => {};
+  ctx.bot.start();
+  lb.sent[0].gone = true;
+  handlers.messageDeleteBulk(new Coll([[lb.sent[0].id, lb.sent[0]]]));
+  await new Promise((r) => setTimeout(r, 3200));
+  assert.equal(lb.sent.length, 2);
+});
+
+test('the message is checked on Discord every 10 minutes even if no event came', async () => {
+  const ctx = setup();
+  const lb = await ready(ctx);
+  lb.sent[0].gone = true; // deleted, the event was lost
+  for (let i = 1; i <= 10; i++) await ctx.bot.tick(new Date(Date.now() + i * 60_000));
+  assert.equal(lb.sent.length, 2);
+});
+
+test('a server that is not available yet is not set up with empty data', async () => {
+  const ctx = setup();
+  ctx.guild.available = false;
+  await ctx.bot.onGuild(ctx.guild);
+  assert.equal(ctx.bot.guild, null);
+  assert.equal(ctx.guild.roles.cache.size, 0, 'no role created');
+  ctx.guild.available = true;
+  await ctx.bot.onGuild(ctx.guild);
+  ctx.bot.stop();
+  assert.equal(ctx.bot.guild, ctx.guild);
+  assert.equal(ctx.guild.roles.cache.size, 1);
+});
+
+test('kicked from the server: the bot stops and starts again when invited back', async () => {
+  const ctx = setup();
+  await ready(ctx);
+  ctx.bot.onGuildRemoved(ctx.guild);
+  assert.equal(ctx.bot.guild, null);
+  assert.equal(ctx.bot.timer, null);
+  await ctx.bot.onGuild(ctx.guild);
+  ctx.bot.stop();
+  assert.equal(ctx.bot.guild, ctx.guild);
+});
+
+test('the bot asks for Pin Messages (Discord split it from Manage Messages)', async () => {
+  const { PermissionFlagsBits } = await import('discord.js');
+  const link = inviteLink('123456789012345678');
+  const perms = BigInt(link.match(/permissions=(\d+)/)[1]);
+  assert.ok(perms & PermissionFlagsBits.PinMessages);
+  const ctx = setup();
+  const lb = await ready(ctx);
+  const own = lb.options.permissionOverwrites.find((o) => o.id === 'bot');
+  assert.ok(own.allow.includes(PermissionFlagsBits.PinMessages));
+});
+
+test('long names are cut without breaking the bold text', () => {
+  const name = `${'a'.repeat(59)}_x`;
+  const text = fullView([{ rank: 1, userId: '1', name, points: 5, streak: 0 }], { scope: 'm', page: 0, month: '2026-12' }).embeds[0].toJSON().description;
+  assert.ok(!/\\\*\*/.test(text), text);
+  assert.match(text, /\*\* · 5 pts$/);
 });

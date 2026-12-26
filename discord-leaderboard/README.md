@@ -25,7 +25,7 @@ Bot de Discord care face un **top lunar al celor mai activi membri**: voce, live
 Copiază comenzile pe rând (ține degetul pe ecran → **Paste**) și apasă Enter după fiecare:
 
 ```sh
-pkg install -y git
+pkg update && pkg install -y nodejs-lts git procps
 cd ~ && git clone --depth 1 -b claude/youthful-edison-lyxp3u https://github.com/golitarares/roblox_game_test
 cd ~/roblox_game_test/discord-leaderboard && npm install
 npm run setup
@@ -39,19 +39,24 @@ Apoi pornește botul:
 sh start.sh
 ```
 
-Când scrie `Conectat ca ...` și `Server: ...`, botul merge. Pe server apare canalul **🏆-leaderboard**, cu topul fixat. Botul se repornește singur dacă se oprește. Ca să-l oprești de tot: **CTRL** (din rândul de taste al Termux) + **C**.
+Când scrie `Conectat ca ...` și `Server: ...`, botul merge. Pe server apare canalul **🏆-leaderboard**, cu topul fixat. Botul se repornește singur dacă se blochează. Ca să-l oprești: **CTRL** (din rândul de taste al Termux) + **C**.
 
 > **Rolul 🏆 Top 3:** după prima pornire, în *Server Settings → Roles* trage rolul botului (*Leaderboard*) **deasupra** rolului 🏆 Top 3. Altfel botul nu-l poate da.
 
 ## 3. Să meargă non-stop
 
 1. **Setări de baterie pe Huawei:** *Setări → Baterie → Lansare aplicații* → **Termux** → oprește *Gestionare automată* și activează toate cele 3 opțiuni. Apoi, în aplicațiile recente, trage în jos pe Termux ca să apară un **lacăt**.
-2. **Pornire automată după o repornire a telefonului:** instalează **Termux:Boot** din **același loc ca Termux** (F-Droid), deschide-l o dată, apoi rulează:
+2. **Pornire automată după o repornire a telefonului:** instalează **Termux:Boot** din **același loc ca Termux** (F-Droid) și deschide-l o dată. Pe Huawei, fă pentru **Termux:Boot** aceeași setare de la *Lansare aplicații* ca pentru Termux. Apoi rulează:
    ```sh
    cd ~/roblox_game_test/discord-leaderboard && sh install-boot.sh
    ```
    După asta, ce scrie botul vezi cu `tail -f ~/roblox_game_test/discord-leaderboard/bot.log`. Pentru a ieși din afișare: **CTRL + C**, iar botul nu se oprește.
 3. Botul nu poate rula de două ori deodată: dacă îl pornești manual și merge deja, scrie „Botul rulează deja”.
+4. **Ca să oprești botul pornit automat** (de exemplu pentru o actualizare):
+   ```sh
+   pkill -f start.sh; pkill -f index.js
+   ```
+   Îl pornești din nou cu `cd ~/roblox_game_test/discord-leaderboard && sh start.sh`, sau repornind telefonul.
 
 ## Actualizare
 
@@ -59,7 +64,7 @@ Când scrie `Conectat ca ...` și `Server: ...`, botul merge. Pe server apare ca
 cd ~/roblox_game_test && git pull && cd discord-leaderboard && npm install
 ```
 
-Apoi repornește botul. Cel mai simplu e să repornești telefonul, dacă ai Termux:Boot. Punctele (`data/`) și tokenul (`config.json`) rămân.
+Înainte, oprește botul (Ctrl+C sau comanda `pkill` de mai sus), iar după actualizare pornește-l din nou cu `sh start.sh`. Punctele (`data/`) și tokenul (`config.json`) rămân.
 
 ## Setări (`config.json`)
 
@@ -83,13 +88,14 @@ ID-urile se copiază din Discord cu *Setări → Avansate → Mod dezvoltator*, 
 | `Tokenul nu e bun` | Developer Portal → Bot → Reset Token, apoi `npm run setup` |
 | `Botul nu e pe niciun server` | `npm run invite` afișează din nou linkul de invitație |
 | `Nu pot da rolul...` | rolul botului trebuie să fie deasupra rolului 🏆 Top 3 |
+| `Nu pot fixa mesajul` | botului îi lipsește permisiunea **Pin Messages**: invită-l din nou cu linkul din `npm run invite` |
 | `lipsesc permisiunile` | invită botul din nou cu linkul din `npm run invite` |
 
 ## Pentru dezvoltare (PC)
 
 ```sh
 npm install
-npm test          # 27 de teste: puncte, zile la rând, schimbarea lunii, butoane, roluri, discord.js real
+npm test          # 40 de teste: puncte, zile la rând, schimbarea lunii, butoane, roluri, discord.js real
 npm run preview   # preview.png cu useri inventați (--gol: nume lungi, cifre mari, loc liber)
 ```
 
