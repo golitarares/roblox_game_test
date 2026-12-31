@@ -1,0 +1,7 @@
+node_modules/
+preview-gol.png
+config.json
+config.json.tmp
+data/
+*.log
+*.log.old
